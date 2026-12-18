@@ -85,6 +85,7 @@ footer{text-align:center;color:#3f4c66;font-size:11px;margin-top:26px}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid #ffffff55;border-top-color:#fff;border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes sp{to{transform:rotate(360deg)}}
 .lotinp{width:74px}
+#expSel{min-width:240px;max-width:min(360px,46vw)}
 canvas.payoff{width:100%;height:130px;display:block;margin:6px 0 2px;border-radius:8px;background:#0e1320}
 .greeks{display:flex;gap:8px;font-size:11px;color:var(--dim);margin-top:6px;flex-wrap:wrap}
 .greeks b{color:var(--txt)}
@@ -110,14 +111,14 @@ table.scr tr:hover{background:#141d2e;cursor:pointer}
 </head>
 <body>
 <header>
-  <div class="logo">⚡ Options Strategy Radar<small>Live NSE market-view → strategy engine</small></div>
-  <select id="symSel">
-    <option>NIFTY</option><option>BANKNIFTY</option><option>FINNIFTY</option>
+  <div class="logo">⚡ Options Strategy Radar<small>NIFTY-first · Live NSE market-view → strategy engine</small></div>
+  <select id="symSel" title="Symbol (defaults to NIFTY)">
+    <option selected>NIFTY</option><option>BANKNIFTY</option><option>FINNIFTY</option>
     <option>MIDCPNIFTY</option><option>SENSEX</option>
     <option>RELIANCE</option><option>HDFCBANK</option><option>INFY</option>
     <option>TCS</option><option>ICICIBANK</option>
   </select>
-  <select id="expSel" hidden></select>
+  <select id="expSel" hidden title="Expiry — Weekly vs Monthly for indices like NIFTY"></select>
   <input id="symCustom" type="text" placeholder="or any NSE symbol" style="width:150px">
   <button id="goBtn">Analyze</button>
   <button id="scrBtn" class="sec">📊 Screener</button>
@@ -166,16 +167,17 @@ table.scr tr:hover{background:#141d2e;cursor:pointer}
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let cur='NIFTY',autoT=null,lot=75;
+let cur='NIFTY',autoT=null,lot=65;
 const inr=v=>v==null?'—':'₹'+Math.round(v).toLocaleString('en-IN');
 const num=v=>v==null?'—':Number(v).toLocaleString('en-IN');
 
 async function load(force){
+  if(!cur) cur='NIFTY';
   $('goBtn').disabled=true;
   $('status').innerHTML='<span class="spin"></span>analyzing '+cur+'…';
   try{
     const exp=$('expSel').value?'&expiry='+encodeURIComponent($('expSel').value):'';
-    const r=await fetch('/api/analyze?symbol='+cur+exp+(force?'&force=1':''));
+    const r=await fetch('/api/analyze?symbol='+encodeURIComponent(cur)+exp+(force?'&force=1':''));
     const d=await r.json();
     if(!d.ok) throw new Error(d.error||'analysis failed');
     render(d);
@@ -198,13 +200,14 @@ function render(d){
   renderPos(d);
   const es=$('expSel');
   es.hidden=false;
-  es.innerHTML=(d.expiry_dates||[]).map(x=>`<option ${x===d.expiry?'selected':''}>${x}</option>`).join('');
+  const expOpts=d.expiry_options||(d.expiry_dates||[]).map(x=>({date:x,label:x,kind:''}));
+  es.innerHTML=expOpts.map(x=>`<option value="${x.date}" ${x.date===d.expiry?'selected':''}>${x.label||x.date}</option>`).join('');
   es.onchange=()=>load(false);
   if(d.lot&&d.lot!==lot&&!$('lotInp').dataset.touched){lot=d.lot;}
   $('lotInp').value=lot;
   const[name,cls]=viewMeta(d.view);
   $('viewName').textContent=name;
-  $('viewBadge').innerHTML='<span class="badge '+cls+'">'+d.view_label+'</span>'+(d.event?' <span class="badge b-vol">EVENT / EXIRY RISK</span>':'');
+  $('viewBadge').innerHTML='<span class="badge '+cls+'">'+d.view_label+'</span>'+(d.event?' <span class="badge b-vol">EVENT / EXPIRY RISK</span>':'');
   $('needle').style.left=(50+d.dir_norm*46)+'%';
   $('conf').textContent=d.confidence+'%';
   $('vols').textContent=d.vol_score;
@@ -216,8 +219,10 @@ function render(d){
   ].map(([l,v,c])=>`<div class="lv">${l}<br><b style="color:${c}">${num(v)}</b></div>`).join('');
 
   const t=d.trend||{};
+  const expKind=d.expiry_kind||(expOpts.find(x=>x.date===d.expiry)||{}).kind||'';
+  const expLabel=expKind?`${d.expiry} · ${expKind} (${d.dte}d)`:`${d.expiry} (${d.dte}d)`;
   $('kpis').innerHTML=[
-    ['Spot',num(d.spot)],['Expiry (DTE)',d.expiry.slice(0,6)+' ('+d.dte+'d)'],
+    ['Spot',num(d.spot)],['Expiry',expLabel],
     ['PCR (OI)',d.pcr],['ATM IV',d.atm_iv+(d.term_iv?' /mo '+d.term_iv:'')],
     ['Expected move',d.em_pct+'% · '+num(d.straddle_pts)+'pt'],
     ['RSI-14',t.rsi14??'—'],['EMA 20/50',(t.ema20||'—')+' / '+(t.ema50||'—')],
@@ -227,7 +232,7 @@ function render(d){
   $('reasons').innerHTML=(d.reasons||[]).map(r=>'<li>'+r+'</li>').join('');
 
   const recs=d.strategies.filter(s=>s.fit==='recommended');
-  $('recNote').textContent='· '+d.symbol+' '+d.expiry+' · view: '+name.toLowerCase()+
+  $('recNote').textContent='· '+d.symbol+' '+expLabel+' · view: '+name.toLowerCase()+
     ' · ₹ figures at '+lot+'/lot (edit in header)';
 
   $('stratCards').innerHTML=d.strategies.map((s,i)=>{
@@ -373,17 +378,32 @@ async function runScreener(){
   }catch(e){$('scrTable').innerHTML='<tr><td class="err">⚠ '+e.message+'</td></tr>';}
 }
 function pick(sym){$('symCustom').value='';$('symSel').value=sym;setSym(sym);}
-function setSym(sym){cur=sym.toUpperCase().trim();$('expSel').value='';localStorage.setItem('radar_sym',cur);load(false);}
+function setSym(sym){
+  cur=(sym||'NIFTY').toUpperCase().trim()||'NIFTY';
+  $('expSel').value='';
+  localStorage.setItem('radar_sym',cur);
+  const known=[...$('symSel').options].some(o=>o.value===cur);
+  if(known){$('symSel').value=cur;$('symCustom').value='';}
+  else {$('symCustom').value=cur;}
+  load(false);
+}
 $('scrBtn').onclick=runScreener;
 $('pdfBtn').onclick=()=>{renderPos(lastD);window.print();};
 $('alertChk').onchange=e=>{if(e.target.checked&&'Notification' in window&&Notification.permission==='default')Notification.requestPermission();};
-$('goBtn').onclick=()=>{const c=$('symCustom').value.trim();setSym(c||$('symSel').value);};
-$('symSel').onchange=()=>{$('symCustom').value='';setSym($('symSel').value);};
+$('goBtn').onclick=()=>{const c=$('symCustom').value.trim();setSym(c||$('symSel').value||'NIFTY');};
+$('symSel').onchange=()=>{$('symCustom').value='';setSym($('symSel').value||'NIFTY');};
 $('symCustom').onkeydown=e=>{if(e.key==='Enter'){$('goBtn').click();}};
 $('lotInp').oninput=e=>{lot=Math.max(1,+e.target.value||1);e.target.dataset.touched=1;load(false);};
 $('autoChk').onchange=()=>{schedule();};
 function schedule(){clearInterval(autoT);if($('autoChk').checked)autoT=setInterval(()=>load(true),60000);}
-const saved=localStorage.getItem('radar_sym');if(saved){cur=saved;$('symSel').value=saved;}
+const saved=localStorage.getItem('radar_sym');
+if(saved){
+  cur=saved.toUpperCase().trim()||'NIFTY';
+  if([...$('symSel').options].some(o=>o.value===cur))$('symSel').value=cur;
+  else {$('symSel').value='NIFTY';$('symCustom').value=cur;}
+}else{
+  cur='NIFTY';$('symSel').value='NIFTY';
+}
 schedule();load(false);
 </script>
 </body>

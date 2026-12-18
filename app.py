@@ -19,8 +19,18 @@ YUA = {"User-Agent": HEADERS["User-Agent"]}
 
 INDEX_SYMBOLS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "NIFTYNXT50"}
 YAHOO_MAP = {"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
-LOT_FALLBACK = {"NIFTY": 75, "BANKNIFTY": 35, "FINNIFTY": 65, "MIDCPNIFTY": 120,
-                "RELIANCE": 500, "HDFCBANK": 550, "INFY": 300, "TCS": 175, "ICICIBANK": 700}
+# Default lot when symbol is unknown — matches current NIFTY lot.
+DEFAULT_LOT = 65
+# Hardcoded fallbacks (app does not scrape live lot size). Index lots from
+# NSE/FAOP/70616 (3 Oct 2025; effective ~28 Oct 2025) / fo_mktlots.csv.
+# Stock lots: nearest series in https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv
+# (checked Dec 2026). SENSEX: BSE Notice 20260930-58 — Nov/Dec 2026 expiries
+# stay at 20; Jan 2027+ use 25. Stock lots can also step by expiry month.
+LOT_FALLBACK = {
+    "NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120,
+    "NIFTYNXT50": 25, "SENSEX": 20,
+    "RELIANCE": 500, "HDFCBANK": 650, "INFY": 400, "TCS": 225, "ICICIBANK": 700,
+}
 
 _sess = None
 _sess_lock = threading.Lock()
@@ -86,6 +96,28 @@ def monthly_expiry(dates):
         if (m - today).days >= 6:
             return m.strftime("%d-%b-%Y")
     return None
+
+
+def expiry_options(dates, limit=16):
+    """Tag each expiry as Weekly vs Monthly (last listed date in that month)."""
+    by_month = {}
+    for d in dates:
+        dt = parse_expiry(d)
+        key = (dt.year, dt.month)
+        by_month[key] = max(by_month.get(key, dt), dt)
+    monthly = {m.strftime("%d-%b-%Y") for m in by_month.values()}
+    today = date.today()
+    out = []
+    for d in dates[:limit]:
+        dt = parse_expiry(d)
+        kind = "Monthly" if d in monthly else "Weekly"
+        out.append({
+            "date": d,
+            "kind": kind,
+            "dte": max((dt - today).days, 0),
+            "label": f"{d} · {kind} · {max((dt - today).days, 0)}d",
+        })
+    return out
 
 
 def rows_to_grid(rec):
@@ -568,9 +600,12 @@ def analyze(symbol, expiry=None, lite=False):
                                               pe.get("changeinOpenInterest", 0),
                                               pe.get("PChange", 0) or 0)})
 
+    exp_opts = expiry_options(dates)
     return {
         "symbol": symbol, "spot": round(s, 2), "expiry": near, "dte": dte,
-        "expiry_dates": dates[:12],
+        "expiry_dates": [e["date"] for e in exp_opts],
+        "expiry_options": exp_opts,
+        "expiry_kind": next((e["kind"] for e in exp_opts if e["date"] == near), "Weekly"),
         "timestamp": rec.get("timestamp"),
         "pcr": pcr, "pcr_chg": pcr_chg, "tot_ce_oi": tot_ce, "tot_pe_oi": tot_pe,
         "support": sup, "support2": sup2, "resistance": res, "resistance2": res2,
@@ -580,7 +615,7 @@ def analyze(symbol, expiry=None, lite=False):
         "dir_score": round(dir_score, 2), "dir_norm": round(dir_norm, 3),
         "vol_score": round(vol_score, 2), "event": event,
         "confidence": confidence, "reasons": why,
-        "lot": LOT_FALLBACK.get(symbol, 75), "step": step,
+        "lot": LOT_FALLBACK.get(symbol, DEFAULT_LOT), "step": step,
         "strategies": strats, "oi_view": oi_view, "errors": errs,
         "all_prices": [[k, mid(grid[k]["ce"]), mid(grid[k]["pe"])] for k in strikes],
     }
