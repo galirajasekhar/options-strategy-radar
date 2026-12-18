@@ -44,6 +44,10 @@ python app.py
 # open http://127.0.0.1:8642
 ```
 
-Works with NIFTY, BANKNIFTY, FINNIFTY, SENSEX and any F&O stock — pick from the dropdown or type any symbol.
+Works with NIFTY (default on load), BANKNIFTY, FINNIFTY, SENSEX and any F&O stock — pick from the dropdown or type any symbol. The expiry selector labels **Weekly** vs **Monthly** (last listed date in that calendar month) with days-to-expiry.
+
+### Lot sizes
+
+P&L figures use a hardcoded `LOT_FALLBACK` in `app.py` (editable in the header). Index defaults follow NSE circular **NSE/FAOP/70616** (3 Oct 2025) / live `fo_mktlots.csv`: NIFTY **65**, BANKNIFTY **30**, FINNIFTY **60**, MIDCPNIFTY **120**, NIFTYNXT50 **25**. SENSEX defaults to **20** (BSE Notice **20260930-58** — Jan 2027+ contracts use **25**). Stock lots in the dropdown were checked against NSE `fo_mktlots.csv` (Dec 2026 near series) and can differ by expiry month — confirm with your broker before sizing.
 
 > ⚠️ Educational tool only — not investment advice. Options involve substantial risk.
